@@ -1,7 +1,7 @@
 import { Human } from "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/dist/human.esm.js";
 
-const SAMPLE_TARGET = 15;
-const TICK_MS = 900; // slow capture — less flicker
+const SAMPLE_TARGET = 16;
+const TICK_MS = 1000;
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("overlay");
@@ -40,7 +40,7 @@ const human = new Human({
       skipFrames: 0,
       skipTime: 0,
     },
-    mesh: { enabled: true },
+    mesh: { enabled: false },
     iris: { enabled: false },
     attention: { enabled: false },
     antispoof: { enabled: false },
@@ -60,6 +60,7 @@ const human = new Human({
 let samples = [];
 let finalized = false;
 let busy = false;
+let timerId = null;
 
 function topEmotion(list) {
   if (!Array.isArray(list) || list.length === 0) return null;
@@ -95,34 +96,30 @@ function majority(votes) {
 
 function summarize() {
   const ages = samples.map((s) => s.age).filter((n) => typeof n === "number");
-  const avgAge = average(ages);
-  const sexVote = majority(
-    samples.filter((s) => s.sex).map((s) => ({ label: s.sex, weight: s.sexScore || 1 }))
-  );
-  const raceVote = majority(
-    samples.filter((s) => s.race).map((s) => ({ label: s.race, weight: s.raceScore || 1 }))
-  );
-  const moodVote = majority(
-    samples.filter((s) => s.mood).map((s) => ({ label: s.mood, weight: s.moodScore || 1 }))
-  );
-  return { avgAge, sexVote, raceVote, moodVote };
+  return {
+    avgAge: average(ages),
+    sexVote: majority(
+      samples.filter((s) => s.sex).map((s) => ({ label: s.sex, weight: s.sexScore || 1 }))
+    ),
+    raceVote: majority(
+      samples.filter((s) => s.race).map((s) => ({ label: s.race, weight: s.raceScore || 1 }))
+    ),
+    moodVote: majority(
+      samples.filter((s) => s.mood).map((s) => ({ label: s.mood, weight: s.moodScore || 1 }))
+    ),
+  };
 }
 
-function resetCards() {
-  ageEl.textContent = "—";
-  sexEl.textContent = "—";
-  raceEl.textContent = "—";
-  moodEl.textContent = "—";
+function showWaitingCards() {
+  ageEl.textContent = "…";
+  sexEl.textContent = "…";
+  raceEl.textContent = "…";
+  moodEl.textContent = "…";
 }
 
-function renderSummary() {
-  if (!samples.length) {
-    resetCards();
-    return;
-  }
-
+function paintFinalCards() {
   const { avgAge, sexVote, raceVote, moodVote } = summarize();
-  ageEl.textContent = avgAge == null ? "—" : `~${Math.round(avgAge)} yrs`;
+  ageEl.textContent = avgAge == null ? "—" : `${Math.round(avgAge)}`;
   sexEl.textContent = sexVote ? sexVote.label : "—";
   raceEl.textContent = raceVote ? raceVote.label : "—";
   moodEl.textContent = moodVote ? moodVote.label : "—";
@@ -136,10 +133,25 @@ function setProgress(count) {
   progressLabel.textContent = finalized ? "Complete" : `Sampling ${count}/${SAMPLE_TARGET}`;
 }
 
+function stopTimer() {
+  if (timerId != null) {
+    clearInterval(timerId);
+    timerId = null;
+  }
+}
+
+function startTimer() {
+  stopTimer();
+  timerId = setInterval(tick, TICK_MS);
+}
+
 function finalize() {
+  if (finalized) return;
   finalized = true;
+  stopTimer();
+
   cards.querySelectorAll(".card").forEach((c) => c.classList.add("locked"));
-  renderSummary();
+  paintFinalCards();
   setProgress(SAMPLE_TARGET);
 
   const { avgAge, sexVote, raceVote, moodVote } = summarize();
@@ -150,11 +162,13 @@ function finalize() {
 
   verdict.hidden = false;
   verdictText.textContent = `Average of ${samples.length} samples: ${agePart}, ${sexPart}, ${racePart}, mood ${moodPart}.`;
-  statusEl.textContent = "Final average ready";
+  statusEl.textContent = "Final average locked";
   rescanBtn.disabled = false;
 }
 
 function pushSample(face) {
+  if (finalized) return;
+
   const emotion = topEmotion(face.emotion);
   const race = topRace(face.race);
   const row = {
@@ -171,8 +185,7 @@ function pushSample(face) {
 
   samples.push(row);
   setProgress(samples.length);
-  // Keep cards frozen during sampling — only the progress bar moves.
-  // Age / race / mood numbers appear once, as the final average.
+  // Cards stay on "…" until finalize — never paint live numbers.
 
   if (samples.length >= SAMPLE_TARGET) {
     finalize();
@@ -187,9 +200,10 @@ function startScan() {
   rescanBtn.disabled = true;
   verdict.hidden = true;
   cards.querySelectorAll(".card").forEach((c) => c.classList.remove("locked"));
-  resetCards();
+  showWaitingCards();
   setProgress(0);
-  statusEl.textContent = "Face the camera — building a stable average";
+  statusEl.textContent = "Face the camera — numbers stay hidden until the average is ready";
+  startTimer();
 }
 
 function draw(face) {
@@ -204,15 +218,6 @@ function draw(face) {
   ctx.strokeStyle = finalized ? "#7dffb3" : "#3dd6c6";
   ctx.lineWidth = 2;
   ctx.strokeRect(x * scaleX, y * scaleY, w * scaleX, h * scaleY);
-
-  if (Array.isArray(face.mesh) && !finalized) {
-    ctx.fillStyle = "rgba(61, 214, 198, 0.45)";
-    for (const point of face.mesh) {
-      ctx.beginPath();
-      ctx.arc(point[0] * scaleX, point[1] * scaleY, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
 }
 
 async function setupCamera() {
@@ -230,17 +235,17 @@ function syncCanvas() {
 }
 
 async function tick() {
-  if (busy || video.readyState < 2) return;
+  if (finalized || busy || video.readyState < 2) return;
   busy = true;
   try {
     const result = await human.detect(video);
     const face = result.face?.[0];
     if (face) {
       draw(face);
-      if (!finalized) pushSample(face);
+      pushSample(face);
     } else {
       draw(null);
-      if (!finalized) statusEl.textContent = "No face in view — scanning paused";
+      statusEl.textContent = "No face in view — scanning paused";
     }
   } catch (err) {
     console.error(err);
@@ -262,7 +267,6 @@ async function main() {
     syncCanvas();
     window.addEventListener("resize", syncCanvas);
     startScan();
-    setInterval(tick, TICK_MS);
   } catch (err) {
     statusEl.textContent = "Camera/models failed — use HTTPS or localhost";
     console.error(err);
