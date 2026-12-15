@@ -1,8 +1,7 @@
 import { Human } from "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/dist/human.esm.js";
 
-const SAMPLE_TARGET = 12;
-const TICK_MS = 700; // slower capture
-const UI_UPDATE_EVERY = 3; // refresh cards only every 3 samples
+const SAMPLE_TARGET = 15;
+const TICK_MS = 900; // slow capture — less flicker
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("overlay");
@@ -116,12 +115,11 @@ function resetCards() {
   moodEl.textContent = "—";
 }
 
-function renderSummary(force = false) {
+function renderSummary() {
   if (!samples.length) {
     resetCards();
     return;
   }
-  if (!force && !finalized && samples.length % UI_UPDATE_EVERY !== 0) return;
 
   const { avgAge, sexVote, raceVote, moodVote } = summarize();
   ageEl.textContent = avgAge == null ? "—" : `~${Math.round(avgAge)} yrs`;
@@ -141,7 +139,7 @@ function setProgress(count) {
 function finalize() {
   finalized = true;
   cards.querySelectorAll(".card").forEach((c) => c.classList.add("locked"));
-  renderSummary(true);
+  renderSummary();
   setProgress(SAMPLE_TARGET);
 
   const { avgAge, sexVote, raceVote, moodVote } = summarize();
@@ -173,7 +171,8 @@ function pushSample(face) {
 
   samples.push(row);
   setProgress(samples.length);
-  renderSummary(false);
+  // Keep cards frozen during sampling — only the progress bar moves.
+  // Age / race / mood numbers appear once, as the final average.
 
   if (samples.length >= SAMPLE_TARGET) {
     finalize();
