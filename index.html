@@ -15,10 +15,18 @@
       <p class="eyebrow">Computer vision · on-device</p>
       <h1>Face attributes</h1>
       <p class="lede">
-        One webcam stream → <strong>age</strong>, <strong>sex</strong>,
-        <strong>race</strong>, and <strong>mood</strong> (emotion) estimates.
-        Inference stays in the browser.
+        Kameradan ~5 soniya namuna yig‘iladi, keyin
+        <strong>o‘rtacha</strong> age / sex / race / mood chiqariladi —
+        qiymatlar tinimsiz sakramaydi.
       </p>
+
+      <div class="progress-wrap" id="progressWrap" hidden>
+        <div class="progress-meta">
+          <span id="progressLabel">Scanning…</span>
+          <span id="progressPct">0%</span>
+        </div>
+        <div class="progress-bar"><div class="progress-fill" id="progressFill"></div></div>
+      </div>
 
       <div class="cards" id="cards">
         <div class="card">
@@ -37,6 +45,15 @@
           <span class="k">Mood</span>
           <span class="v" id="mood">—</span>
         </div>
+      </div>
+
+      <div class="verdict" id="verdict" hidden>
+        <p class="verdict-k">Final average</p>
+        <p class="verdict-v" id="verdictText">—</p>
+      </div>
+
+      <div class="actions">
+        <button type="button" id="rescanBtn" class="btn" disabled>Scan again</button>
       </div>
 
       <p class="meta" id="status">Loading models…</p>
