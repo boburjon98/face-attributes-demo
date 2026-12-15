@@ -1,7 +1,8 @@
 import { Human } from "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/dist/human.esm.js";
 
-const SAMPLE_TARGET = 16;
+const SAMPLE_TARGET = 12;
 const TICK_MS = 1000;
+const CYCLE_MS = 60_000; // auto-scan every 1 minute
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("overlay");
@@ -18,6 +19,7 @@ const verdict = document.getElementById("verdict");
 const verdictText = document.getElementById("verdictText");
 const rescanBtn = document.getElementById("rescanBtn");
 const cards = document.getElementById("cards");
+const nextScanEl = document.getElementById("nextScan");
 
 const human = new Human({
   modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/models",
@@ -57,10 +59,15 @@ const human = new Human({
   },
 });
 
+/** @type {'idle'|'sampling'|'holding'} */
+let phase = "idle";
 let samples = [];
-let finalized = false;
 let busy = false;
-let timerId = null;
+let lastFace = null;
+let cycleStartedAt = 0;
+let holdUntil = 0;
+let detectTimer = null;
+let uiTimer = null;
 
 function topEmotion(list) {
   if (!Array.isArray(list) || list.length === 0) return null;
@@ -130,25 +137,58 @@ function setProgress(count) {
   progressWrap.hidden = false;
   progressFill.style.width = `${p}%`;
   progressPct.textContent = `${p}%`;
-  progressLabel.textContent = finalized ? "Complete" : `Sampling ${count}/${SAMPLE_TARGET}`;
-}
-
-function stopTimer() {
-  if (timerId != null) {
-    clearInterval(timerId);
-    timerId = null;
+  if (phase === "sampling") {
+    progressLabel.textContent = `Sampling ${count}/${SAMPLE_TARGET}`;
+  } else if (phase === "holding") {
+    progressLabel.textContent = "Average locked";
+  } else {
+    progressLabel.textContent = "Waiting";
   }
 }
 
-function startTimer() {
-  stopTimer();
-  timerId = setInterval(tick, TICK_MS);
+function formatCountdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m > 0 ? `${m}:${String(r).padStart(2, "0")}` : `${r}s`;
 }
 
-function finalize() {
-  if (finalized) return;
-  finalized = true;
-  stopTimer();
+function updateNextScanLabel() {
+  if (!nextScanEl) return;
+  if (phase === "sampling") {
+    nextScanEl.textContent = "Auto-scan in progress…";
+    return;
+  }
+  const left = holdUntil - Date.now();
+  nextScanEl.textContent =
+    left > 0
+      ? `Next auto-scan in ${formatCountdown(left)}`
+      : "Starting next auto-scan…";
+}
+
+function beginSampling() {
+  phase = "sampling";
+  samples = [];
+  cycleStartedAt = Date.now();
+  holdUntil = cycleStartedAt + CYCLE_MS;
+  rescanBtn.disabled = true;
+  cards.querySelectorAll(".card").forEach((c) => c.classList.remove("locked"));
+  showWaitingCards();
+  setProgress(0);
+  verdict.hidden = true;
+  statusEl.textContent = "Tracking — collecting samples for average";
+  updateNextScanLabel();
+}
+
+function finalizeAverage() {
+  if (phase !== "sampling") return;
+  phase = "holding";
+
+  // Keep the 1-minute cadence from cycle start.
+  holdUntil = cycleStartedAt + CYCLE_MS;
+  if (holdUntil <= Date.now()) {
+    holdUntil = Date.now() + 5_000;
+  }
 
   cards.querySelectorAll(".card").forEach((c) => c.classList.add("locked"));
   paintFinalCards();
@@ -162,12 +202,13 @@ function finalize() {
 
   verdict.hidden = false;
   verdictText.textContent = `Average of ${samples.length} samples: ${agePart}, ${sexPart}, ${racePart}, mood ${moodPart}.`;
-  statusEl.textContent = "Final average locked";
+  statusEl.textContent = "Tracking — average locked until next auto-scan";
   rescanBtn.disabled = false;
+  updateNextScanLabel();
 }
 
 function pushSample(face) {
-  if (finalized) return;
+  if (phase !== "sampling") return;
 
   const emotion = topEmotion(face.emotion);
   const race = topRace(face.race);
@@ -185,25 +226,12 @@ function pushSample(face) {
 
   samples.push(row);
   setProgress(samples.length);
-  // Cards stay on "…" until finalize — never paint live numbers.
 
   if (samples.length >= SAMPLE_TARGET) {
-    finalize();
+    finalizeAverage();
   } else {
-    statusEl.textContent = `Collecting samples… ${samples.length}/${SAMPLE_TARGET}`;
+    statusEl.textContent = `Tracking — sampling ${samples.length}/${SAMPLE_TARGET}`;
   }
-}
-
-function startScan() {
-  samples = [];
-  finalized = false;
-  rescanBtn.disabled = true;
-  verdict.hidden = true;
-  cards.querySelectorAll(".card").forEach((c) => c.classList.remove("locked"));
-  showWaitingCards();
-  setProgress(0);
-  statusEl.textContent = "Face the camera — numbers stay hidden until the average is ready";
-  startTimer();
 }
 
 function draw(face) {
@@ -215,7 +243,7 @@ function draw(face) {
   const scaleX = canvas.width / video.videoWidth;
   const scaleY = canvas.height / video.videoHeight;
 
-  ctx.strokeStyle = finalized ? "#7dffb3" : "#3dd6c6";
+  ctx.strokeStyle = phase === "holding" ? "#7dffb3" : "#3dd6c6";
   ctx.lineWidth = 2;
   ctx.strokeRect(x * scaleX, y * scaleY, w * scaleX, h * scaleY);
 }
@@ -234,18 +262,25 @@ function syncCanvas() {
   canvas.height = video.clientHeight;
 }
 
-async function tick() {
-  if (finalized || busy || video.readyState < 2) return;
+async function detectTick() {
+  if (busy || video.readyState < 2) return;
   busy = true;
   try {
-    const result = await human.detect(video);
-    const face = result.face?.[0];
-    if (face) {
-      draw(face);
+    // While holding the average, keep tracking the face box but skip heavy attribute models.
+    const result = await human.detect(video, {
+      face: {
+        description: { enabled: phase === "sampling" },
+        emotion: { enabled: phase === "sampling" },
+        gear: { enabled: phase === "sampling" },
+      },
+    });
+    const face = result.face?.[0] || null;
+    lastFace = face;
+    draw(face);
+    if (face && phase === "sampling") {
       pushSample(face);
-    } else {
-      draw(null);
-      statusEl.textContent = "No face in view — scanning paused";
+    } else if (!face && phase === "sampling") {
+      statusEl.textContent = "No face in view — sampling paused";
     }
   } catch (err) {
     console.error(err);
@@ -255,7 +290,17 @@ async function tick() {
   }
 }
 
-rescanBtn.addEventListener("click", () => startScan());
+function uiTick() {
+  updateNextScanLabel();
+  if (phase === "holding" && Date.now() >= holdUntil) {
+    beginSampling();
+  }
+  if (lastFace) draw(lastFace);
+}
+
+rescanBtn.addEventListener("click", () => {
+  beginSampling();
+});
 
 async function main() {
   try {
@@ -266,7 +311,10 @@ async function main() {
     await setupCamera();
     syncCanvas();
     window.addEventListener("resize", syncCanvas);
-    startScan();
+
+    beginSampling();
+    detectTimer = setInterval(detectTick, TICK_MS);
+    uiTimer = setInterval(uiTick, 250);
   } catch (err) {
     statusEl.textContent = "Camera/models failed — use HTTPS or localhost";
     console.error(err);

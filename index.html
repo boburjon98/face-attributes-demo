@@ -15,8 +15,9 @@
       <p class="eyebrow">Computer vision · on-device</p>
       <h1>Face attributes</h1>
       <p class="lede">
-        Collects samples for about 16 seconds. Age / sex / race / mood stay hidden
-        as <strong>…</strong>, then one locked <strong>average</strong> is shown once.
+        Tracks the face continuously. Every <strong>1 minute</strong> it auto-scans,
+        hides live flicker as <strong>…</strong>, then locks one
+        <strong>average</strong> for age / sex / race / mood.
       </p>
 
       <div class="progress-wrap" id="progressWrap" hidden>
@@ -52,9 +53,10 @@
       </div>
 
       <div class="actions">
-        <button type="button" id="rescanBtn" class="btn" disabled>Scan again</button>
+        <button type="button" id="rescanBtn" class="btn" disabled>Scan now</button>
       </div>
 
+      <p class="meta" id="nextScan">Next auto-scan —</p>
       <p class="meta" id="status">Loading models…</p>
       <p class="disclaimer">
         Estimates are approximate model outputs for a learning demo — not
@@ -70,6 +72,6 @@
     </section>
   </div>
 
-  <script type="module" src="app.js?v=20261215c"></script>
+  <script type="module" src="app.js?v=20261215d"></script>
 </body>
 </html>

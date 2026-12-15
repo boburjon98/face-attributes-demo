@@ -172,9 +172,14 @@ h1 {
 }
 
 .meta {
-  margin: 0 0 0.75rem;
+  margin: 0 0 0.55rem;
   color: var(--accent);
   font-size: 0.9rem;
+}
+
+#nextScan {
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
 .disclaimer {
