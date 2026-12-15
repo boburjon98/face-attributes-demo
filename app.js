@@ -8,11 +8,14 @@ const sexEl = document.getElementById("sex");
 const raceEl = document.getElementById("race");
 const moodEl = document.getElementById("mood");
 
+// Age/sex → face.description (faceres)
+// Mood → face.emotion
+// Race → face.gear (optional model on human-models)
 const human = new Human({
   modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/models",
   backend: "webgl",
-  wasmPath: "https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/",
   cacheSensitivity: 0,
+  debug: false,
   filter: { enabled: false },
   gesture: { enabled: false },
   body: { enabled: false },
@@ -21,32 +24,34 @@ const human = new Human({
   segmentation: { enabled: false },
   face: {
     enabled: true,
-    detector: { rotation: false, maxDetected: 1, minConfidence: 0.5 },
+    detector: { rotation: false, maxDetected: 1, minConfidence: 0.4 },
     mesh: { enabled: true },
     iris: { enabled: false },
-    description: { enabled: false },
-    emotion: { enabled: true },
-    age: { enabled: true },
-    gender: { enabled: true },
-    race: { enabled: true },
+    attention: { enabled: false },
+    antispoof: { enabled: false },
+    liveness: { enabled: false },
+    description: { enabled: true, minConfidence: 0.05 },
+    emotion: { enabled: true, minConfidence: 0.05 },
+    gear: {
+      enabled: true,
+      modelPath: "https://cdn.jsdelivr.net/gh/vladmandic/human-models/models/gear.json",
+      minConfidence: 0.05,
+    },
   },
 });
 
-function topLabel(scores) {
-  if (!scores || typeof scores !== "object") return null;
-  let best = null;
-  let bestScore = -1;
-  for (const [label, score] of Object.entries(scores)) {
-    if (typeof score === "number" && score > bestScore) {
-      best = label;
-      bestScore = score;
-    }
-  }
-  return best ? { label: best, score: bestScore } : null;
+function pct(n) {
+  return `${Math.round((Number(n) || 0) * 100)}%`;
 }
 
-function pct(n) {
-  return `${Math.round((n || 0) * 100)}%`;
+function topEmotion(list) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  return list.reduce((a, b) => (b.score > a.score ? b : a));
+}
+
+function topRace(list) {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  return list.reduce((a, b) => (b.score > a.score ? b : a));
 }
 
 function resetCards() {
@@ -57,13 +62,13 @@ function resetCards() {
 }
 
 function renderFace(face) {
-  if (typeof face.age === "number") {
+  if (typeof face.age === "number" && Number.isFinite(face.age)) {
     ageEl.textContent = `~${Math.round(face.age)} yrs`;
   } else {
     ageEl.textContent = "—";
   }
 
-  if (face.gender) {
+  if (face.gender && face.gender !== "unknown") {
     const conf =
       typeof face.genderScore === "number" ? ` · ${pct(face.genderScore)}` : "";
     sexEl.textContent = `${face.gender}${conf}`;
@@ -71,17 +76,17 @@ function renderFace(face) {
     sexEl.textContent = "—";
   }
 
-  const race = topLabel(face.race);
-  raceEl.textContent = race ? `${race.label} · ${pct(race.score)}` : "—";
+  const race = topRace(face.race);
+  raceEl.textContent = race ? `${race.race} · ${pct(race.score)}` : "—";
 
-  const mood = topLabel(face.emotion);
-  moodEl.textContent = mood ? `${mood.label} · ${pct(mood.score)}` : "—";
+  const mood = topEmotion(face.emotion);
+  moodEl.textContent = mood ? `${mood.emotion} · ${pct(mood.score)}` : "—";
 }
 
 function draw(face) {
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  if (!face?.box) return;
+  if (!face?.box || !video.videoWidth) return;
 
   const [x, y, w, h] = face.box;
   const scaleX = canvas.width / video.videoWidth;
@@ -115,18 +120,27 @@ function syncCanvas() {
   canvas.height = video.clientHeight;
 }
 
+let busy = false;
 async function loop() {
-  if (video.readyState >= 2) {
-    const result = await human.detect(video);
-    const face = result.face?.[0];
-    if (face) {
-      renderFace(face);
-      draw(face);
-      statusEl.textContent = "Tracking 1 face · on-device";
-    } else {
-      resetCards();
-      draw(null);
-      statusEl.textContent = "No face in view";
+  if (!busy && video.readyState >= 2) {
+    busy = true;
+    try {
+      const result = await human.detect(video);
+      const face = result.face?.[0];
+      if (face) {
+        renderFace(face);
+        draw(face);
+        statusEl.textContent = "Tracking 1 face · on-device";
+      } else {
+        resetCards();
+        draw(null);
+        statusEl.textContent = "No face in view";
+      }
+    } catch (err) {
+      console.error(err);
+      statusEl.textContent = "Detect error — check console";
+    } finally {
+      busy = false;
     }
   }
   requestAnimationFrame(loop);
