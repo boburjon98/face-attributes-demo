@@ -1,4 +1,4 @@
-import Human from "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/+esm";
+import { Human } from "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/dist/human.esm.js";
 
 const video = document.getElementById("video");
 const canvas = document.getElementById("overlay");
@@ -8,12 +8,10 @@ const sexEl = document.getElementById("sex");
 const raceEl = document.getElementById("race");
 const moodEl = document.getElementById("mood");
 
-// Age/sex → face.description (faceres)
-// Mood → face.emotion
-// Race → face.gear (optional model on human-models)
 const human = new Human({
   modelBasePath: "https://cdn.jsdelivr.net/npm/@vladmandic/human@3.3.5/models",
   backend: "webgl",
+  warmup: "none",
   cacheSensitivity: 0,
   debug: false,
   filter: { enabled: false },
@@ -24,18 +22,29 @@ const human = new Human({
   segmentation: { enabled: false },
   face: {
     enabled: true,
-    detector: { rotation: false, maxDetected: 1, minConfidence: 0.4 },
+    detector: {
+      rotation: false,
+      maxDetected: 1,
+      minConfidence: 0.3,
+      skipFrames: 0,
+      skipTime: 0,
+    },
     mesh: { enabled: true },
     iris: { enabled: false },
     attention: { enabled: false },
     antispoof: { enabled: false },
     liveness: { enabled: false },
-    description: { enabled: true, minConfidence: 0.05 },
-    emotion: { enabled: true, minConfidence: 0.05 },
+    // age + sex
+    description: { enabled: true, skipFrames: 0, skipTime: 0, minConfidence: 0.05 },
+    // mood
+    emotion: { enabled: true, skipFrames: 0, skipTime: 0, minConfidence: 0.05 },
+    // race (optional weights hosted separately)
     gear: {
       enabled: true,
-      modelPath: "https://cdn.jsdelivr.net/gh/vladmandic/human-models/models/gear.json",
+      skipFrames: 0,
+      skipTime: 0,
       minConfidence: 0.05,
+      modelPath: "https://vladmandic.github.io/human-models/models/gear.json",
     },
   },
 });
@@ -121,42 +130,42 @@ function syncCanvas() {
 }
 
 let busy = false;
-async function loop() {
-  if (!busy && video.readyState >= 2) {
-    busy = true;
-    try {
-      const result = await human.detect(video);
-      const face = result.face?.[0];
-      if (face) {
-        renderFace(face);
-        draw(face);
-        statusEl.textContent = "Tracking 1 face · on-device";
-      } else {
-        resetCards();
-        draw(null);
-        statusEl.textContent = "No face in view";
-      }
-    } catch (err) {
-      console.error(err);
-      statusEl.textContent = "Detect error — check console";
-    } finally {
-      busy = false;
+async function tick() {
+  if (busy || video.readyState < 2) return;
+  busy = true;
+  try {
+    const result = await human.detect(video);
+    const face = result.face?.[0];
+    if (face) {
+      renderFace(face);
+      draw(face);
+      statusEl.textContent = "Tracking 1 face · on-device";
+    } else {
+      resetCards();
+      draw(null);
+      statusEl.textContent = "No face in view";
     }
+  } catch (err) {
+    console.error(err);
+    statusEl.textContent = "Detect error — check console";
+  } finally {
+    busy = false;
   }
-  requestAnimationFrame(loop);
 }
 
 async function main() {
   try {
     statusEl.textContent = "Loading models…";
     await human.load();
-    await human.warmup();
+    const loaded = human.models.loaded();
+    console.log("loaded models", loaded);
     statusEl.textContent = "Starting camera…";
     await setupCamera();
     syncCanvas();
     window.addEventListener("resize", syncCanvas);
     statusEl.textContent = "Ready";
-    loop();
+    // fixed interval is more reliable than rAF for heavy TF.js work
+    setInterval(tick, 250);
   } catch (err) {
     statusEl.textContent = "Camera/models failed — use HTTPS or localhost";
     console.error(err);
