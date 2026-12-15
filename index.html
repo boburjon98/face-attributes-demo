@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>face-attributes-demo · age · sex · race · mood</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <aside class="panel">
+      <p class="eyebrow">Computer vision · on-device</p>
+      <h1>Face attributes</h1>
+      <p class="lede">
+        One webcam stream → <strong>age</strong>, <strong>sex</strong>,
+        <strong>race</strong>, and <strong>mood</strong> (emotion) estimates.
+        Inference stays in the browser.
+      </p>
+
+      <div class="cards" id="cards">
+        <div class="card">
+          <span class="k">Age</span>
+          <span class="v" id="age">—</span>
+        </div>
+        <div class="card">
+          <span class="k">Sex</span>
+          <span class="v" id="sex">—</span>
+        </div>
+        <div class="card">
+          <span class="k">Race</span>
+          <span class="v" id="race">—</span>
+        </div>
+        <div class="card">
+          <span class="k">Mood</span>
+          <span class="v" id="mood">—</span>
+        </div>
+      </div>
+
+      <p class="meta" id="status">Loading models…</p>
+      <p class="disclaimer">
+        Estimates are approximate model outputs for a learning demo — not
+        identity verification or demographic ground truth.
+      </p>
+    </aside>
+
+    <section class="stage-wrap panel">
+      <div class="stage">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="overlay"></canvas>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
